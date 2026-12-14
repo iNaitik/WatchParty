@@ -1,15 +1,18 @@
-from fastapi import FastAPI,UploadFile, HTTPException, status
+from fastapi import FastAPI,UploadFile, HTTPException, WebSocketDisconnect, status
 from pathlib import Path
 import uuid, aiofiles
+from fastapi.responses import FileResponse
+from fastapi import WebSocket
 
 app = FastAPI(title="WatchParty API")
 
 MAX_FILE_SIZE = 100 * 1000 * 1000  # 100 MB
-CHUNK_SIZE = 1024 * 1024  # 1 MB
+CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
 UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
+rooms: dict[str, set[WebSocket]] = {} # Track active WebSocket connections
 
 @app.get("/")
 async def read_root():
@@ -32,7 +35,7 @@ async def upload_file(file: UploadFile):
 
     if file.size > MAX_FILE_SIZE:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail="File size exceeds the maximum limit of 100 MB"
         )
 
@@ -68,3 +71,46 @@ async def upload_file(file: UploadFile):
             "size": file.size
             }
 
+@app.get("/videos/{video_id}/stream")
+async def stream_video(video_id: uuid.UUID):
+    file_path = UPLOAD_DIR / f"{video_id}.mp4"
+
+    if not file_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Video not found"
+        )
+
+    return FileResponse(file_path, media_type="video/mp4")
+
+@app.websocket("/ws/{room_id}")
+async def websocket_endpoint(websocket: WebSocket, room_id: str):
+    await websocket.accept()
+
+    if room_id not in rooms:
+        rooms[room_id] = set()
+
+    room = rooms[room_id]
+    room.add(websocket)
+
+    try:
+        while True:
+            data = await websocket.receive_text()
+
+            for connection in room.copy():
+                if connection != websocket:
+                    try:
+                        await connection.send_text(
+                            f"Message from another client: {data}"
+                        )
+                    except (WebSocketDisconnect, OSError):
+                        room.discard(connection)
+
+    except (WebSocketDisconnect, OSError):
+        print("WebSocket disconnected")
+
+    finally:
+        room.discard(websocket)
+
+        if not room and rooms.get(room_id) is room:
+            del rooms[room_id]
