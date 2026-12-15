@@ -3,6 +3,11 @@ from pathlib import Path
 import uuid, aiofiles
 from fastapi.responses import FileResponse
 from fastapi import WebSocket
+from json import JSONDecodeError
+
+from httpx2 import websocket
+from schemas import PlaybackEvent, ChatMessage
+from pydantic import ValidationError
 
 app = FastAPI(title="WatchParty API")
 
@@ -59,7 +64,7 @@ async def upload_file(file: UploadFile):
                 await destination.write(chunk)
 
     except OSError:
-        file_path.unlink(missing_ok=True)
+        file_path.unlink(missing_ok=True) # Delete the file if an error occurs during writing
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Error occurred while uploading file"
@@ -85,24 +90,42 @@ async def stream_video(video_id: uuid.UUID):
 
 @app.websocket("/ws/{room_id}")
 async def websocket_endpoint(websocket: WebSocket, room_id: str):
-    await websocket.accept()
+    await websocket.accept() # Accept the WebSocket connection
 
-    if room_id not in rooms:
+    if room_id not in rooms: #Check if the room exists, if not create a new room
         rooms[room_id] = set()
 
-    room = rooms[room_id]
-    room.add(websocket)
+    room = rooms[room_id] #Get the set of WebSocket connections for the room
+    room.add(websocket) #Add the current WebSocket connection to the room
 
     try:
         while True:
-            data = await websocket.receive_text()
+            try:
+                data = await websocket.receive_json() #Receive a JSON message from the WebSocket connection
+            except JSONDecodeError:
+                await websocket.send_json({"error": "Invalid JSON format."})
+                continue
 
-            for connection in room.copy():
+            if not isinstance(data, dict):  # Check if the received message is a JSON object
+                await websocket.send_json({"error": "Invalid message format."})
+                continue
+
+            try:
+                if data.get("type") == "chat":
+                    event = ChatMessage.model_validate(data)
+                else:
+                    event = PlaybackEvent.model_validate(data)
+
+            except ValidationError:
+                await websocket.send_json({"error": "Invalid event data."})
+                continue
+
+            validated_data = event.model_dump(mode="json")
+            
+            for connection in room.copy(): #Iterate over a copy of the set of WebSocket connections in the room
                 if connection != websocket:
                     try:
-                        await connection.send_text(
-                            f"Message from another client: {data}"
-                        )
+                        await connection.send_json(validated_data) #Send the received message to all other WebSocket connections in the room
                     except (WebSocketDisconnect, OSError):
                         room.discard(connection)
 
@@ -110,7 +133,9 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
         print("WebSocket disconnected")
 
     finally:
+        # Remove the WebSocket connection from the room
         room.discard(websocket)
 
+        # If the room is empty after removing the connection, delete the room from the rooms dictionary
         if not room and rooms.get(room_id) is room:
-            del rooms[room_id]
+            del rooms[room_id]  
