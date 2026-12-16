@@ -4,12 +4,22 @@ import uuid, aiofiles
 from fastapi.responses import FileResponse
 from fastapi import WebSocket
 from json import JSONDecodeError
-
-from httpx2 import websocket
+from fastapi.middleware.cors import CORSMiddleware
 from schemas import PlaybackEvent, ChatMessage
 from pydantic import ValidationError
 
 app = FastAPI(title="WatchParty API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
 
 MAX_FILE_SIZE = 100 * 1000 * 1000  # 100 MB
 CHUNK_SIZE = 1024 * 1024  # 1 MiB
@@ -50,8 +60,8 @@ async def upload_file(file: UploadFile):
             detail="Invalid content type. Only MP4 files are allowed"
         )
 
-    
-    stored_file_name = f"{uuid.uuid4()}.mp4"
+    video_id = uuid.uuid4()  # Generate a unique identifier for the video
+    stored_file_name = f"{video_id}.mp4"
 
     file_path = UPLOAD_DIR / stored_file_name
 
@@ -70,7 +80,8 @@ async def upload_file(file: UploadFile):
             detail="Error occurred while uploading file"
         )
 
-    return {"original_filename": file.filename, 
+    return {"video_id": str(video_id), 
+            "original_filename": file.filename, 
             "stored_filename": stored_file_name,
             "content_type": file.content_type,
             "size": file.size
