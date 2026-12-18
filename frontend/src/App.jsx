@@ -15,7 +15,8 @@ function App() {
 
     const response = await fetch('http://localhost:8000/videos', {
       method: 'POST',
-      body: formaData, // This is the correct way to send FormData in a POST request 
+      body: formaData, 
+      // This is the correct way to send FormData in a POST request 
       // it automatically sets the Content-Type header to multipart/form-data
     })
     const data = await response.json()

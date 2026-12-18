@@ -1,3 +1,7 @@
+import asyncio
+import secrets
+import string
+
 from fastapi import FastAPI,UploadFile, HTTPException, WebSocketDisconnect, status
 from pathlib import Path
 import uuid, aiofiles
@@ -21,13 +25,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Constants: ------------------------------------------------------------------------------------
 MAX_FILE_SIZE = 100 * 1000 * 1000  # 100 MB
 CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
 UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
-rooms: dict[str, set[WebSocket]] = {} # Track active WebSocket connections
+rooms: dict[str, dict] = {} # Track active WebSocket connections
+
+ROOM_TIMEOUT = 300  # Seconds, for testing
+#-------------------------------- End of Constants -------------------------------------------------
 
 @app.get("/")
 async def read_root():
@@ -101,13 +109,30 @@ async def stream_video(video_id: uuid.UUID):
 
 @app.websocket("/ws/{room_id}")
 async def websocket_endpoint(websocket: WebSocket, room_id: str):
-    await websocket.accept() # Accept the WebSocket connection
 
-    if room_id not in rooms: #Check if the room exists, if not create a new room
-        rooms[room_id] = set()
+    room = rooms.get(room_id)
 
-    room = rooms[room_id] #Get the set of WebSocket connections for the room
-    room.add(websocket) #Add the current WebSocket connection to the room
+    # If the room does not exist, close the WebSocket connection
+    if room is None:
+        await websocket.close()
+        return
+
+    await websocket.accept()  # Accept the WebSocket connection
+
+    # We're asking whether the original room we retrieved before the handshake 
+    # is still the same room registered in our dictionary.
+    if rooms.get(room_id) is not room:
+        await websocket.close()
+        return
+
+    connections = room["connections"]
+
+    # Cancel pending cleanup when a new connection is established
+    if room["cleanup_task"] is not None:
+        room["cleanup_task"].cancel()  # Cancel the cleanup task if it exists
+        room["cleanup_task"] = None
+    
+    connections.add(websocket) #Add the current WebSocket connection to the room
 
     try:
         while True:
@@ -133,20 +158,52 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
 
             validated_data = event.model_dump(mode="json")
             
-            for connection in room.copy(): #Iterate over a copy of the set of WebSocket connections in the room
+            for connection in connections.copy(): #Iterate over a copy of the set of WebSocket connections in the room
                 if connection != websocket:
                     try:
                         await connection.send_json(validated_data) #Send the received message to all other WebSocket connections in the room
                     except (WebSocketDisconnect, OSError):
-                        room.discard(connection)
+                        connections.discard(connection)
 
     except (WebSocketDisconnect, OSError):
         print("WebSocket disconnected")
 
     finally:
         # Remove the WebSocket connection from the room
-        room.discard(websocket)
+        connections.discard(websocket)
 
-        # If the room is empty after removing the connection, delete the room from the rooms dictionary
-        if not room and rooms.get(room_id) is room:
-            del rooms[room_id]  
+        if not connections and room["cleanup_task"] is None:
+            room["cleanup_task"] = asyncio.create_task(cleanup_room(room_id, room))
+
+async def cleanup_room(room_id, room):
+
+    await asyncio.sleep(ROOM_TIMEOUT)
+
+    if not room["connections"] and rooms.get(room_id) is room:
+        del rooms[room_id]
+        print(f"Room {room_id} deleted due to inactivity")
+
+
+@app.post("/rooms", status_code=status.HTTP_201_CREATED)
+async def create_room():
+    characters = string.ascii_uppercase + string.digits
+
+    while True:
+        room_id = "".join(secrets.choice(characters) for _ in range(6))
+        if room_id not in rooms:
+            break  # Exit the loop if a unique room ID is generated
+
+    room = {
+        "connections": set(),
+        "video_id": None,
+        "cleanup_task": None
+    }
+
+    rooms[room_id] = room
+
+    # This cleanup is schduled for the conditon when the room is created but user didnt join 
+    # it instead it closes its window or navigates away from the page. 
+    # In that case the room will be deleted after ROOM_TIMEOUT seconds of inactivity.
+    room["cleanup_task"] = asyncio.create_task(cleanup_room(room_id, rooms[room_id]))
+
+    return {"room_id": room_id}
