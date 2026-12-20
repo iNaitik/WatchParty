@@ -4,6 +4,8 @@ import uuid, aiofiles
 from fastapi.responses import FileResponse
 from auth import verify_host
 
+from room_manager import broadcast
+
 router = APIRouter()
 
 # Constants: ------------------------------------------------------------------------------------
@@ -13,9 +15,9 @@ CHUNK_SIZE = 1024 * 1024  # 1 MiB
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
-
 #-------------------------------- End of Constants -------------------------------------------------
 
+# This endpoint allows the host to upload a video file to the server.
 @router.post("/rooms/{room_id}/videos", status_code=status.HTTP_201_CREATED)
 async def upload_file(file: UploadFile, room: dict = Depends(verify_host)):
 
@@ -63,6 +65,9 @@ async def upload_file(file: UploadFile, room: dict = Depends(verify_host)):
             detail="Error occurred while uploading file"
         )
 
+    room["video_id"] = str(video_id)
+    await broadcast(room, {"type": "video_selected","video_id": str(video_id)})
+
     return {"video_id": str(video_id), 
             "original_filename": file.filename, 
             "stored_filename": stored_file_name,
@@ -70,6 +75,7 @@ async def upload_file(file: UploadFile, room: dict = Depends(verify_host)):
             "size": file.size
             }
 
+# Streaming endpoint for the uploaded video
 @router.get("/videos/{video_id}/stream")
 async def stream_video(video_id: uuid.UUID):
     file_path = UPLOAD_DIR / f"{video_id}.mp4"

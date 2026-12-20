@@ -4,7 +4,7 @@ from json import JSONDecodeError
 from schemas import PlaybackEvent, ChatMessage
 from pydantic import ValidationError
 
-from room_manager import rooms, cleanup_room
+from room_manager import rooms, cleanup_room, broadcast
 
 router = APIRouter()
 
@@ -36,6 +36,12 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
     connections.add(websocket) #Add the current WebSocket connection to the room
 
     try:
+        if room["video_id"] is not None:
+            await websocket.send_json({
+                "type": "video_selected",
+                "video_id": room["video_id"]
+            })
+        
         while True:
             try:
                 data = await websocket.receive_json() #Receive a JSON message from the WebSocket connection
@@ -58,13 +64,9 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
                 continue
 
             validated_data = event.model_dump(mode="json")
-            
-            for connection in connections.copy(): #Iterate over a copy of the set of WebSocket connections in the room
-                if connection != websocket:
-                    try:
-                        await connection.send_json(validated_data) #Send the received message to all other WebSocket connections in the room
-                    except (WebSocketDisconnect, OSError):
-                        connections.discard(connection)
+
+            # Broadcast the validated event data to all other connections in the room, excluding the sender
+            await broadcast(room, validated_data, exclude=websocket)
 
     except (WebSocketDisconnect, OSError):
         print("WebSocket disconnected")

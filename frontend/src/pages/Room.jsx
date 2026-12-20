@@ -25,8 +25,10 @@ function Room() {
 
     // Server sends messages to the client
     socket.onmessage = (event) => {
-      console.log("Received message:", event.data)
-      // Handle incoming messages here
+      const data = JSON.parse(event.data)
+      if (data.type === "video_selected") {
+        setVideoId(data.video_id)
+      }
     }
 
     // Handle WebSocket errors
@@ -78,7 +80,6 @@ function Room() {
         return
     }
 
-    setVideoId(data.video_id);
   }
 
   async function handleCopyLink() {
