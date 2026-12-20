@@ -5,6 +5,7 @@ function Room() {
   const [video, setVideo] = useState(null)
   const [videoId, setVideoId] = useState(null)
   const { roomId } = useParams()
+  const hostToken = sessionStorage.getItem(`host_token_${roomId}`)
   const [copyMessage, setCopyMessage] = useState("")
   const socketRef = useRef(null) // Actual WebSocket connection object
   const [connectionStatus, setConnectionStatus] = useState("connecting") // Information displayed to the user
@@ -60,8 +61,12 @@ function Room() {
 
     formData.append('file', video);
 
-    const response = await fetch('http://localhost:8000/videos', {
+    const response = await fetch(`http://localhost:8000/rooms/${roomId}/videos`, {
       method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${hostToken}` // Include the host token in the Authorization header
+      },
+
       body: formData, 
       // This is the correct way to send FormData in a POST request 
       // it automatically sets the Content-Type header to multipart/form-data
@@ -107,7 +112,16 @@ function Room() {
       <p>Welcome to WatchParty!</p>
       <h2>Room ID: {roomId}</h2>
       <p>Connection Status: {connectionStatus}</p>
-      <input type="file" accept="video/mp4" onChange={handleFileChange} />
+      {hostToken && (
+        <div>
+          <input type="file" 
+            accept="video/mp4" 
+            onChange={handleFileChange} 
+          />
+          <button disabled={!video} onClick={handleUpload}>Upload</button>
+        </div>
+      )}
+      
       {videoId && (
         <video
           src={`http://localhost:8000/videos/${videoId}/stream`}
@@ -115,7 +129,6 @@ function Room() {
           width="600"
         />
       )}
-      <button disabled={!video} onClick={handleUpload}>Upload</button>
       <button onClick={handleCopyLink}>Copy Invitation Link</button>
       {copyMessage && <p>{copyMessage}</p>}
     </div>

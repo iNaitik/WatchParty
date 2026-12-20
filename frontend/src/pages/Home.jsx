@@ -22,6 +22,9 @@ function Home() {
             }
 
             const data = await response.json()
+
+            sessionStorage.setItem(`host_token_${data.room_id}`, data.host_token)
+
             navigate(`/room/${data.room_id}`)
         } 
         catch (error) {
@@ -44,8 +47,6 @@ function Home() {
 
         navigate(`/room/${code}`)
     }
-
-
 
     return (
         <div>
