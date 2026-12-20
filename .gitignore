@@ -1,7 +1,18 @@
-venv/*
-.venv/*
-__pycache__/*
+# Python
+__pycache__/
 *.pyc
+venv/
+.venv/
+
+# Uploaded media
+backend/uploads/
+
+# Node.js
+node_modules/
+
+# Environment variables
 .env
-/backend/uploads/*
+.env.*
+!.env.example
+
 progress.txt
