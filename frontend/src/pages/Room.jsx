@@ -1,11 +1,55 @@
-import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useState, useRef, useEffect } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
 
 function Room() {
   const [video, setVideo] = useState(null)
   const [videoId, setVideoId] = useState(null)
   const { roomId } = useParams()
   const [copyMessage, setCopyMessage] = useState("")
+  const socketRef = useRef(null) // Actual WebSocket connection object
+  const [connectionStatus, setConnectionStatus] = useState("connecting") // Information displayed to the user
+  const navigate = useNavigate()
+
+  useEffect(() => {
+
+    setConnectionStatus("connecting")
+    const socket = new WebSocket(`ws://localhost:8000/ws/${roomId}`)
+    socketRef.current = socket
+    
+    // Server accepts the connection and sends a confirmation message
+    socket.onopen = () => {
+      console.log("Connected to WebSocket server")
+      setConnectionStatus("connected")
+    }
+
+    // Server sends messages to the client
+    socket.onmessage = (event) => {
+      console.log("Received message:", event.data)
+      // Handle incoming messages here
+    }
+
+    // Handle WebSocket errors
+    socket.onerror = (error) => {
+      console.log("WebSocket error:", error)
+    }
+
+    // Server closes the connection
+    socket.onclose = (event) => {
+      console.log("WebSocket connection closed:",event.code, event.reason)
+      setConnectionStatus("disconnected")
+    }
+
+    return () => {
+        socket.onopen = null
+        socket.onmessage = null
+        socket.onerror = null
+        socket.onclose = null
+
+        socket.close()
+        socketRef.current = null
+    }
+}, [roomId])
+
 
   function handleFileChange(event) {
     setVideo(event.target.files[0])
@@ -44,11 +88,25 @@ function Room() {
     }
   }
 
+  if (connectionStatus === "connecting") {
+    return <h2>Connecting to room...</h2>
+  }
+
+  if (connectionStatus === "disconnected") {
+    return(
+      <div>
+        <h2>Disconnected from room</h2>
+        <button onClick={() => navigate("/")}>Go back to Home</button>
+      </div>
+    )
+  }
+
   return (
     <div>
       <h1>WatchParty</h1>
       <p>Welcome to WatchParty!</p>
       <h2>Room ID: {roomId}</h2>
+      <p>Connection Status: {connectionStatus}</p>
       <input type="file" accept="video/mp4" onChange={handleFileChange} />
       {videoId && (
         <video
