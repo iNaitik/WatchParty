@@ -10,6 +10,9 @@ function Room() {
   const socketRef = useRef(null) // Actual WebSocket connection object
   const [connectionStatus, setConnectionStatus] = useState("connecting") // Information displayed to the user
   const navigate = useNavigate()
+  const [message, setMessage] = useState("") // Message to display to the user
+  const [messages, setMessages] = useState([]) // Array of messages received from the server
+  const chatRef = useRef(null)
 
   useEffect(() => {
 
@@ -28,6 +31,12 @@ function Room() {
       const data = JSON.parse(event.data)
       if (data.type === "video_selected") {
         setVideoId(data.video_id)
+      }
+      else if (data.type === "chat") {
+        setMessages(prev => [...prev, {
+          message: data.message,
+          sender: "Other"
+        }].slice(-100)) // Keep only the last 100 messages
       }
     }
 
@@ -51,8 +60,13 @@ function Room() {
         socket.close()
         socketRef.current = null
     }
-}, [roomId])
+  }, [roomId])
 
+  useEffect(() => {
+    if (chatRef.current) {
+      chatRef.current.scrollTop = chatRef.current.scrollHeight
+    }
+  }, [messages])
 
   function handleFileChange(event) {
     setVideo(event.target.files[0])
@@ -107,6 +121,32 @@ function Room() {
     )
   }
 
+  // Chat 
+  function handleSendMessage() {
+    const trimmedMessage = message.trim()
+    if (!trimmedMessage) return // Don't send empty messages
+    
+    if (socketRef.current?.readyState !== WebSocket.OPEN) {
+      console.error("WebSocket is not open")
+      return
+    }
+
+    socketRef.current.send(JSON.stringify({
+      type: "chat",
+      message: message.trim()
+    }))
+
+    setMessages(prev => [...prev,
+      {
+        message: trimmedMessage,
+        sender: "You"
+      }
+    ].slice(-100))
+
+    setMessage("") // Clear the input field after sending
+  }
+
+
   return (
     <div>
       <h1>WatchParty</h1>
@@ -130,6 +170,25 @@ function Room() {
           width="600"
         />
       )}
+
+      <div>
+        <h3>Room Chat</h3>
+        <div ref={chatRef} style={{ maxHeight: '250px', overflowY: 'auto', border: '1px solid #ccc', padding: '10px' }}>
+          {messages.map((msg, index) => (
+            <p key={index}>
+              <strong>{msg.sender}:</strong> {msg.message}
+            </p>
+          ))}
+        </div>
+      </div>
+
+      <input type="text" placeholder='type a message...' maxLength={500}
+      value={message} onChange={(e) => setMessage(e.target.value)}
+      onKeyDown={(event) => {if (event.key === "Enter") {handleSendMessage()}}}/>
+
+      <button disabled={!message.trim()} 
+        onClick={handleSendMessage}>Send</button>
+      
       <button onClick={handleCopyLink}>Copy Invitation Link</button>
       {copyMessage && <p>{copyMessage}</p>}
     </div>
