@@ -13,6 +13,12 @@ function Room() {
   const [message, setMessage] = useState("") // Message to display to the user
   const [messages, setMessages] = useState([]) // Array of messages received from the server
   const chatRef = useRef(null)
+  const videoRef = useRef(null)
+  const isRemoteAction = useRef({
+    play: false,
+    pause: false,
+    seek: false
+  })
 
   useEffect(() => {
 
@@ -26,9 +32,41 @@ function Room() {
       setConnectionStatus("connected")
     }
 
+    // Handle playback events from the server
+    function handlePlaybackEvent(data) {
+      const video = videoRef.current
+      if (!video) return
+
+      //Position synchronization
+
+      const difference = Math.abs(video.currentTime - data.position)
+      if (difference > 0.5 || (data.type === "seek" && difference > 0)) {
+        isRemoteAction.current.seek = true
+        video.currentTime = data.position
+      }
+
+      //Pause Handling
+      if (data.type === "pause" && !video.paused) {
+        isRemoteAction.current.pause = true
+        video.pause()
+      }
+
+      //Play Handling
+      if (data.type === "play" && video.paused) {
+        isRemoteAction.current.play = true
+        video.play().catch(err => {
+          isRemoteAction.current.play = false
+          console.error("Error playing video:", err)
+        })
+      }
+    
+    }
+
+
     // Server sends messages to the client
     socket.onmessage = (event) => {
       const data = JSON.parse(event.data)
+      console.log("Received:", data)
       if (data.type === "video_selected") {
         setVideoId(data.video_id)
       }
@@ -37,6 +75,9 @@ function Room() {
           message: data.message,
           sender: "Other"
         }].slice(-100)) // Keep only the last 100 messages
+      }
+      else if (["play", "pause", "seek"].includes(data.type)) {
+        handlePlaybackEvent(data)
       }
     }
 
@@ -60,6 +101,7 @@ function Room() {
         socket.close()
         socketRef.current = null
     }
+    
   }, [roomId])
 
   useEffect(() => {
@@ -121,7 +163,7 @@ function Room() {
     )
   }
 
-  // Chat 
+  // Chat Functionality
   function handleSendMessage() {
     const trimmedMessage = message.trim()
     if (!trimmedMessage) return // Don't send empty messages
@@ -146,6 +188,29 @@ function Room() {
     setMessage("") // Clear the input field after sending
   }
 
+  // Video Playback Functionality
+  function sendPlaybackEvent(eventType) {
+    if (socketRef.current?.readyState !== WebSocket.OPEN) {
+      console.error("WebSocket is not open")
+      return
+    }
+    if (!videoRef.current) {
+      console.error("Video element is not available")
+      return
+    }
+    if (isRemoteAction.current[eventType]) {
+      isRemoteAction.current[eventType] = false
+      return
+    }
+    const currentTime = videoRef.current.currentTime
+
+    socketRef.current.send(JSON.stringify({
+      type: eventType,
+      position: currentTime
+    }))
+  }
+
+
 
   return (
     <div>
@@ -165,9 +230,19 @@ function Room() {
       
       {videoId && (
         <video
+          ref={videoRef}
           src={`http://localhost:8000/videos/${videoId}/stream`}
           controls
           width="600"
+          onPlay={() => {
+            sendPlaybackEvent("play")
+          }}
+          onPause={() => {
+            sendPlaybackEvent("pause")
+          }}
+          onSeeked={() => {
+            sendPlaybackEvent("seek")
+          }}
         />
       )}
 
