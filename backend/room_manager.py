@@ -1,4 +1,5 @@
 import asyncio
+import time
 from fastapi import WebSocketDisconnect
 from httpx2 import websocket
 
@@ -20,3 +21,10 @@ async def broadcast(room, message, exclude=None):
                 await connection.send_json(message)
             except WebSocketDisconnect, OSError:
                 room["connections"].discard(connection)
+
+def get_current_position(room):
+    if room["is_playing"]:
+        elapsed_time = time.monotonic() - room["last_updated"]
+        return room["position"] + elapsed_time
+    else:
+        return room["position"]

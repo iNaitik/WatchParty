@@ -3,6 +3,7 @@ from pathlib import Path
 import uuid, aiofiles
 from fastapi.responses import FileResponse
 from auth import verify_host
+import time
 
 from room_manager import broadcast
 
@@ -66,6 +67,10 @@ async def upload_file(file: UploadFile, room: dict = Depends(verify_host)):
         )
 
     room["video_id"] = str(video_id)
+    room["position"] = 0.0
+    room["is_playing"] = False
+    room["last_updated"] = time.monotonic()
+    
     await broadcast(room, {"type": "video_selected","video_id": str(video_id)})
 
     return {"video_id": str(video_id), 

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 
 function Room() {
@@ -19,6 +19,44 @@ function Room() {
     pause: false,
     seek: false
   })
+  const pendingPlayback = useRef(null)
+  const [needsSync, setNeedsSync] = useState(false)
+
+  // Handle playback events from the server
+  const handlePlaybackEvent = useCallback(async (data) => {
+    const video = videoRef.current
+    if (!video) return false
+
+    //Position synchronization
+
+    const difference = Math.abs(video.currentTime - data.position)
+    if (difference > 0.5 || (data.type === "seek" && difference > 0)) {
+      isRemoteAction.current.seek = true
+      video.currentTime = data.position
+    }
+
+    //Pause Handling
+    if (data.type === "pause" && !video.paused) {
+      isRemoteAction.current.pause = true
+      video.pause()
+    }
+
+    //Play Handling
+    if (data.type === "play" && video.paused) {
+        isRemoteAction.current.play = true
+
+      try {
+        await video.play()
+      } 
+      catch (error) {
+          isRemoteAction.current.play = false
+          console.error("Playback failed:", error)
+        return false  
+      }
+    }
+    return true
+  }, [])
+
 
   useEffect(() => {
 
@@ -32,42 +70,18 @@ function Room() {
       setConnectionStatus("connected")
     }
 
-    // Handle playback events from the server
-    function handlePlaybackEvent(data) {
-      const video = videoRef.current
-      if (!video) return
-
-      //Position synchronization
-
-      const difference = Math.abs(video.currentTime - data.position)
-      if (difference > 0.5 || (data.type === "seek" && difference > 0)) {
-        isRemoteAction.current.seek = true
-        video.currentTime = data.position
-      }
-
-      //Pause Handling
-      if (data.type === "pause" && !video.paused) {
-        isRemoteAction.current.pause = true
-        video.pause()
-      }
-
-      //Play Handling
-      if (data.type === "play" && video.paused) {
-        isRemoteAction.current.play = true
-        video.play().catch(err => {
-          isRemoteAction.current.play = false
-          console.error("Error playing video:", err)
-        })
-      }
-    
-    }
-
-
     // Server sends messages to the client
-    socket.onmessage = (event) => {
+    socket.onmessage = async (event) => {
       const data = JSON.parse(event.data)
       console.log("Received:", data)
+
       if (data.type === "video_selected") {
+        pendingPlayback.current = {
+          position: data.position ?? 0,
+          is_playing: data.is_playing?? false
+        }
+
+        setNeedsSync(data.is_playing??false)
         setVideoId(data.video_id)
       }
       else if (data.type === "chat") {
@@ -77,7 +91,17 @@ function Room() {
         }].slice(-100)) // Keep only the last 100 messages
       }
       else if (["play", "pause", "seek"].includes(data.type)) {
-        handlePlaybackEvent(data)
+        await handlePlaybackEvent(data)
+      }
+      else if (data.type === "sync_state") {
+        const success = await handlePlaybackEvent({
+          type: data.is_playing ? "play" : "pause",
+          position: data.position
+        })
+
+        if (success) {
+          setNeedsSync(false)
+        }
       }
     }
 
@@ -102,7 +126,7 @@ function Room() {
         socketRef.current = null
     }
     
-  }, [roomId])
+  }, [roomId, handlePlaybackEvent])
 
   useEffect(() => {
     if (chatRef.current) {
@@ -188,6 +212,22 @@ function Room() {
     setMessage("") // Clear the input field after sending
   }
 
+  // For the Latejoiners, we need to handle the pending playback when the video metadata is loaded
+  function handleLoadedMetadata() {
+    const video = videoRef.current
+    const playback = pendingPlayback.current
+
+    if (!video || !playback) return
+
+    handlePlaybackEvent({
+      type: playback.is_playing ? "play" : "pause",
+      position: playback.position
+    })
+    pendingPlayback.current = null
+  }
+
+
+
   // Video Playback Functionality
   function sendPlaybackEvent(eventType) {
     if (socketRef.current?.readyState !== WebSocket.OPEN) {
@@ -202,11 +242,23 @@ function Room() {
       isRemoteAction.current[eventType] = false
       return
     }
+
+    if (needsSync) return  // Add this line
+
     const currentTime = videoRef.current.currentTime
 
     socketRef.current.send(JSON.stringify({
       type: eventType,
       position: currentTime
+    }))
+  }
+  function handleSync() {
+    if (socketRef.current?.readyState !== WebSocket.OPEN) {
+        return
+    }
+
+    socketRef.current.send(JSON.stringify({
+        type: "sync_request"
     }))
   }
 
@@ -229,21 +281,26 @@ function Room() {
       )}
       
       {videoId && (
-        <video
-          ref={videoRef}
-          src={`http://localhost:8000/videos/${videoId}/stream`}
-          controls
-          width="600"
-          onPlay={() => {
-            sendPlaybackEvent("play")
-          }}
-          onPause={() => {
-            sendPlaybackEvent("pause")
-          }}
-          onSeeked={() => {
-            sendPlaybackEvent("seek")
-          }}
-        />
+        <div>
+          <video
+            ref={videoRef}
+            src={`http://localhost:8000/videos/${videoId}/stream`}
+            controls ={!needsSync}
+            width="600"
+            onLoadedMetadata={() => {handleLoadedMetadata()}}
+            onPlay={() => {
+              sendPlaybackEvent("play")
+            }}
+            onPause={() => {
+              sendPlaybackEvent("pause")
+            }}
+            onSeeked={() => {
+              sendPlaybackEvent("seek")
+            }}
+          />
+          {needsSync && (<p>Playback is in progress. Click Sync with Room to join.</p>)}
+          <div><button onClick={handleSync}>Sync with Room</button></div>
+        </div>
       )}
 
       <div>

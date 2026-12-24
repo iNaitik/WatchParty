@@ -1,6 +1,7 @@
 import asyncio
 import secrets
 import string
+import time
 from fastapi import APIRouter, status
 
 from room_manager import rooms, cleanup_room
@@ -21,7 +22,10 @@ async def create_room():
         "connections": set(),
         "video_id": None,
         "cleanup_task": None,
-        "host_token": host_token
+        "host_token": host_token,
+        "is_playing": False,
+        "position": 0.0,
+        "last_updated":time.monotonic()  # Store the last update time for playback position
     }
 
     rooms[room_id] = room

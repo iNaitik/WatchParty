@@ -1,10 +1,11 @@
 import asyncio
+import time
 from fastapi import APIRouter, WebSocketDisconnect, WebSocket
 from json import JSONDecodeError
 from schemas import PlaybackEvent, ChatMessage
 from pydantic import ValidationError
 
-from room_manager import rooms, cleanup_room, broadcast
+from room_manager import rooms, cleanup_room, broadcast, get_current_position
 
 router = APIRouter()
 
@@ -39,7 +40,9 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
         if room["video_id"] is not None:
             await websocket.send_json({
                 "type": "video_selected",
-                "video_id": room["video_id"]
+                "video_id": room["video_id"],
+                "position": get_current_position(room),
+                "is_playing": room["is_playing"]
             })
         
         while True:
@@ -53,6 +56,14 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
                 await websocket.send_json({"error": "Invalid message format."})
                 continue
 
+            if data.get("type") == "sync_request":
+                await websocket.send_json({
+                    "type": "sync_state",
+                    "position": get_current_position(room),
+                    "is_playing": room["is_playing"]
+                })
+                continue
+            
             try:
                 if data.get("type") == "chat":
                     event = ChatMessage.model_validate(data)
@@ -64,6 +75,16 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
                 continue
 
             validated_data = event.model_dump(mode="json")
+
+            if isinstance(event, PlaybackEvent):
+                room["position"] = event.position
+                room["last_updated"] = time.monotonic()
+
+                if event.type == "play":
+                    room["is_playing"] = True
+                elif event.type == "pause":
+                    room["is_playing"] = False
+                
 
             # Broadcast the validated event data to all other connections in the room, excluding the sender
             await broadcast(room, validated_data, exclude=websocket)
