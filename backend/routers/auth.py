@@ -6,11 +6,14 @@ from database import get_db
 from schemas import UserCreate, UserResponse, UserLogin, TokenResponse
 from sqlalchemy.exc import IntegrityError
 from utils import DUMMY_PASSWORD_HASH, hash_password, verify_password, create_access_token
+from auth import get_current_user
+
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
+
     query = select(User).where(User.email == user.email)
     result = await db.execute(query)
     existing_user = result.scalar_one_or_none()
@@ -54,3 +57,7 @@ async def login(credentials: UserLogin,db: AsyncSession = Depends(get_db)):
     
     token = create_access_token(user.user_id)
     return TokenResponse(access_token=token, token_type="bearer")
+
+@router.get("/me", response_model=UserResponse)
+async def get_me(current_user: User = Depends(get_current_user)):
+    return current_user

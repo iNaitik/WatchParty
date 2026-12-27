@@ -2,7 +2,7 @@ import asyncio
 import jwt
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
-
+from jwt.exceptions import InvalidTokenError
 from config import settings
 from pwdlib import PasswordHash
 
@@ -31,10 +31,20 @@ def create_access_token(user_id: UUID) -> str:
         "exp": expire
     }
 
-    token = jwt.encode(
-        payload,
-        settings.JWT_SECRET_KEY,
-        algorithm=settings.JWT_ALGORITHM
-    )
+    token = jwt.encode(payload,settings.JWT_SECRET_KEY,algorithm=settings.JWT_ALGORITHM)
 
     return token
+
+def decode_access_token(token: str) -> dict | None:
+    try:
+        payload = jwt.decode(
+            token,
+            settings.JWT_SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["sub", "exp"]}
+        )
+
+        return payload
+
+    except InvalidTokenError:
+        return None
