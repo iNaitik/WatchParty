@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field, ValidationError
+import uuid
+from datetime import datetime
+from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import Literal
 
 class PlaybackEvent(BaseModel):
@@ -8,3 +10,16 @@ class PlaybackEvent(BaseModel):
 class ChatMessage(BaseModel):
     type: Literal["chat"]
     message: str = Field(..., min_length=1, max_length=500)
+
+# User schemas
+class UserCreate(BaseModel):
+    username: str = Field (min_length=3, max_length=50)
+    email: EmailStr = Field (max_length=255)
+    password: str = Field (min_length=8, max_length=128)
+    
+class UserResponse(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    email: EmailStr
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
