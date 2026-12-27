@@ -1,6 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from database import get_db
 from routers import rooms, videos, websockets
 
 app = FastAPI(title="WatchParty API")
@@ -19,6 +23,10 @@ app.add_middleware(
 @app.get("/")
 async def read_root():
     return {"message": "WatchParty API is running"}
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy"}
 
 app.include_router(rooms.router)
 app.include_router(videos.router)
