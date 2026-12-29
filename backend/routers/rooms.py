@@ -1,40 +1,59 @@
-import asyncio
 import secrets
-import string
-import time
-from fastapi import APIRouter, status
+from sqlalchemy import select
 
-from room_manager import rooms, cleanup_room
+from fastapi import APIRouter, Depends, status
+from auth import get_current_user
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from models import Room, RoomMembership, User
+from schemas import RoomCreate, RoomResponse
+from database import get_db
 
 router = APIRouter()
 
-@router.post("/rooms", status_code=status.HTTP_201_CREATED)
-async def create_room():
-    characters = string.ascii_uppercase + string.digits
-
+@router.post("/rooms", status_code=status.HTTP_201_CREATED, response_model=RoomResponse)
+async def create_room(data: RoomCreate, current_user: User = Depends(get_current_user), 
+                      db: AsyncSession = Depends(get_db)):
+    characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    # Ensure the generated room code is unique
     while True:
-        room_id = "".join(secrets.choice(characters) for _ in range(6))
-        if room_id not in rooms:
-            break  # Exit the loop if a unique room ID is generated
+        room_code = ''.join(secrets.choice(characters) for _ in range(6))
 
-    host_token = secrets.token_urlsafe(32)  # Generate a secure random token for the host
-    room = {
-        "connections": set(),
-        "video_id": None,
-        "cleanup_task": None,
-        "host_token": host_token,
-        "is_playing": False,
-        "position": 0.0,
-        "last_updated":time.monotonic()  # Store the last update time for playback position
-    }
+        query = select(Room.room_code).where(
+            Room.room_code == room_code
+        )
 
-    rooms[room_id] = room
+        result = await db.execute(query)
+
+        if result.scalar_one_or_none() is None:
+            break
+
+    room = Room(room_name=data.room_name, 
+                created_by=current_user.user_id, 
+                room_code=room_code)
+
+    try:
+        db.add(room)
+        await db.flush()
+
+        room_membership = RoomMembership(
+            room_id=room.room_id,
+            user_id=current_user.user_id
+        )
+
+        db.add(room_membership)
+        await db.commit()
+
+    except Exception:
+        await db.rollback()
+        raise
+
+    await db.refresh(room)
+
+    return room
 
     # This cleanup is schduled for the conditon when the room is created but user didnt join 
     # it instead it closes its window or navigates away from the page. 
     # In that case the room will be deleted after ROOM_TIMEOUT seconds of inactivity.
-    room["cleanup_task"] = asyncio.create_task(cleanup_room(room_id, room))
-
-    return {"room_id": room_id,
-            "host_token": host_token,
-            "message": "Room created successfully."}
+    # room["cleanup_task"] = asyncio.create_task(cleanup_room(room_id, room))
+    

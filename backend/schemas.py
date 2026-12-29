@@ -31,3 +31,17 @@ class UserLogin(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+# Room schemas
+class RoomCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    room_name: str = Field(min_length=1, max_length=100)
+
+class RoomResponse(BaseModel):
+    room_id: uuid.UUID
+    room_name: str
+    room_code: str
+    created_by: uuid.UUID
+    created_at: datetime
+    current_video_id: uuid.UUID | None = None
+    model_config = ConfigDict(from_attributes=True)
