@@ -45,3 +45,8 @@ class RoomResponse(BaseModel):
     created_at: datetime
     current_video_id: uuid.UUID | None = None
     model_config = ConfigDict(from_attributes=True)
+
+# Authentication event schema for WebSocket connections
+class AuthEvent(BaseModel):
+    type: Literal["auth"]
+    token: str = Field(min_length=1)

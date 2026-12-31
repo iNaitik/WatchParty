@@ -29,7 +29,7 @@ async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     except IntegrityError as error:
         await db.rollback()
 
-        if getattr(error.orig, "sqlstate", None) == "23505":
+        if getattr(error.orig, "sqlstate", None) == "23505": # Unique violation error code for PostgreSQL
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="A unique value already exists."
