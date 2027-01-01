@@ -15,13 +15,13 @@ async def cleanup_room(room_id, room):
 
 async def broadcast(room, message, exclude=None):
     connections = room["connections"]
-    for user_id, socket in connections.copy().items():
-        for connection in socket.copy():
-            if connection is exclude:
+    for user_id, sockets in connections.copy().items():
+        for connection in sockets.copy():
+            if connection is exclude or connection not in connections.get(user_id, ()):
                 continue
             try:
                 await connection.send_json(message)
-            except WebSocketDisconnect, OSError:
+            except (WebSocketDisconnect, OSError, RuntimeError):
                 active_sockets = connections.get(user_id)
 
                 if active_sockets is not None:

@@ -7,7 +7,7 @@ from config import settings
 from pwdlib import PasswordHash
 
 password_hasher = PasswordHash.recommended()
-DUMMY_PASSWORD_HASH = "$pbkdf2-sha256$29000$dummySalt$dummyHash"  # Dummy hash for timing attack prevention
+DUMMY_PASSWORD_HASH = password_hasher.hash("watchparty-dummy-password")  # Valid hash for timing attack prevention
 
 async def hash_password(password: str) -> str:
     return await asyncio.to_thread(

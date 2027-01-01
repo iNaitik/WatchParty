@@ -54,11 +54,10 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
     # Verify membership in PostgreSQL.
     async with AsyncSessionLocal() as db:
         membership = await db.get(RoomMembership, (room_uuid, user_id))
-    
-    db_room = await db.get(Room, room_uuid)
-    current_video_id = db_room.current_video_id
+        db_room = await db.get(Room, room_uuid) if membership is not None else None
+        current_video_id = db_room.current_video_id if db_room is not None else None
 
-    if membership is None:
+    if membership is None or db_room is None:
         await websocket.close(code=1008)
         return
 
@@ -69,7 +68,7 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
 
     if room_id not in rooms:
         rooms[room_id] = { #Initialize RAM state if necessary.
-            "connections": set(),
+            "connections": {},
             "video_id": str(current_video_id) if current_video_id else None,
             "position": 0.0,
             "is_playing": False,
@@ -86,7 +85,7 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
         room["cleanup_task"].cancel()  # Cancel the cleanup task if it exists
         room["cleanup_task"] = None
     
-    connections.add(websocket) #Add the current WebSocket connection to the room
+    connections.setdefault(user_id, set()).add(websocket)
 
     try:
         await websocket.send_json({
