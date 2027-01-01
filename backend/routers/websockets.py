@@ -2,38 +2,43 @@ import asyncio
 import time
 from fastapi import APIRouter, WebSocketDisconnect, WebSocket
 from json import JSONDecodeError
-from models import RoomMembership
+
+from models import Room, RoomMembership
 from utils import decode_access_token
 from uuid import UUID
 from database import AsyncSessionLocal
-from schemas import PlaybackEvent, ChatMessage, AuthEvent
+from schemas import PlaybackEvent, ChatMessage
 from pydantic import ValidationError
 
 from room_manager import rooms, cleanup_room, broadcast, get_current_position
 
 router = APIRouter()
 
+ALLOWED_ORIGINS = {
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000"
+}
+
 @router.websocket("/ws/{room_id}")
 async def websocket_endpoint(websocket: WebSocket, room_id: str):
+    # Check the origin of the WebSocket connection
+    origin = websocket.headers.get("origin")
 
-    await websocket.accept()  # Accept the WebSocket connection
-
-    # Receive and validate authentication message.
-    try:
-        data = await asyncio.wait_for(
-            websocket.receive_json(),
-            timeout=5
-        )
-        auth_event = AuthEvent.model_validate(data)
-    except WebSocketDisconnect:
+    if origin not in ALLOWED_ORIGINS:
+        await websocket.close(code=1008)
         return
-    
-    except TimeoutError, JSONDecodeError, ValidationError:
+
+
+    token = websocket.cookies.get("access_token")
+
+    if not token:
         await websocket.close(code=1008)
         return
 
     # Decode JWT.
-    payload = decode_access_token(auth_event.token)
+    payload = decode_access_token(token)
 
     if not payload:
         await websocket.close(code=1008)
@@ -49,10 +54,15 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
     # Verify membership in PostgreSQL.
     async with AsyncSessionLocal() as db:
         membership = await db.get(RoomMembership, (room_uuid, user_id))
+    
+    db_room = await db.get(Room, room_uuid)
+    current_video_id = db_room.current_video_id
 
     if membership is None:
         await websocket.close(code=1008)
         return
+
+    await websocket.accept()
 
     # Add the user to the room
     room_id = str(room_uuid)
@@ -60,7 +70,7 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
     if room_id not in rooms:
         rooms[room_id] = { #Initialize RAM state if necessary.
             "connections": set(),
-            "video_id": None,
+            "video_id": str(current_video_id) if current_video_id else None,
             "position": 0.0,
             "is_playing": False,
             "last_updated": time.monotonic(),
@@ -140,8 +150,19 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str):
         print("WebSocket disconnected")
 
     finally:
-        # Remove the WebSocket connection from the room
-        room["connections"].discard(websocket)
+        sockets = connections.get(user_id)
 
-        if not room["connections"] and room["cleanup_task"] is None:
-            room["cleanup_task"] = asyncio.create_task(cleanup_room(room_id, room))
+        if sockets is not None:
+            sockets.discard(websocket)
+
+            if not sockets:
+                del connections[user_id]
+
+        if (
+            not connections
+            and room["cleanup_task"] is None
+            and rooms.get(room_id) is room):
+            
+            room["cleanup_task"] = asyncio.create_task(
+                cleanup_room(room_id, room)
+            )

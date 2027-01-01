@@ -1,13 +1,16 @@
-from dbm import error
 import secrets
 from sqlite3 import IntegrityError
 from sqlalchemy import select
+from uuid import UUID
+from storage import UPLOAD_DIR
+from room_manager import disconnect_room, disconnect_user
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from auth import get_current_user
+from dependencies import get_current_user
 from sqlalchemy.ext.asyncio import AsyncSession
+from room_manager import disconnect_room
 
-from models import Room, RoomMembership, User
+from models import Room, RoomMembership, User, Video
 from schemas import RoomCreate, RoomResponse
 from database import get_db
 
@@ -108,8 +111,60 @@ async def get_my_rooms(
         .where(RoomMembership.user_id == current_user.user_id)
     )
 
-    reult = await db.execute(query)
-    rooms = reult.scalars().all()
+    result = await db.execute(query)
+    rooms = result.scalars().all()
 
     return rooms
 
+#Leave Room
+@router.delete("/rooms/{room_id}/members/me",status_code=status.HTTP_204_NO_CONTENT)
+async def leave_room(room_id: UUID,
+    current_user: User = Depends(get_current_user),db: AsyncSession = Depends(get_db)):
+
+    db_room = await db.get(Room, room_id)
+
+    if not db_room:
+        raise HTTPException(status_code=404, detail="Room not found")
+    
+    if db_room.created_by == current_user.user_id:
+        raise HTTPException(status_code=403, detail="Room creators cannot leave their own rooms")
+
+    membership = await db.get(RoomMembership, (room_id, current_user.user_id))
+
+    if not membership:
+        raise HTTPException(status_code=404, detail="User is not a member of the room")
+
+    await db.delete(membership)
+    await db.commit()
+    await disconnect_user(str(room_id), current_user.user_id)
+
+# Delete Room
+@router.delete("/rooms/{room_id}",status_code=status.HTTP_204_NO_CONTENT)
+async def delete_room(room_id: UUID,
+                      current_user: User = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)):
+    db_room = await db.get(Room, room_id)
+    query = select(Video.video_id).where(Video.room_id == room_id)
+
+    result = await db.execute(query)
+    video_ids = result.scalars().all()
+
+    if not db_room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    if db_room.created_by != current_user.user_id:
+        raise HTTPException(status_code=403, detail="Only the room creator can delete the room")
+
+    query = select(Video.video_id).where(Video.room_id == room_id)
+
+    result = await db.execute(query)
+    video_ids = result.scalars().all()
+
+    await db.delete(db_room)
+    await db.commit()
+    await disconnect_room(str(room_id))
+
+    for video_id in video_ids:
+        file_path = UPLOAD_DIR / f"{video_id}.mp4"
+        file_path.unlink(missing_ok=True)
+    

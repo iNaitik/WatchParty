@@ -14,12 +14,21 @@ async def cleanup_room(room_id, room):
         print(f"Room {room_id} RAM state cleared due to inactivity")
 
 async def broadcast(room, message, exclude=None):
-    for connection in room["connections"].copy():  # Use a copy to avoid modification during iteration
-        if connection is not exclude:
+    connections = room["connections"]
+    for user_id, socket in connections.copy().items():
+        for connection in socket.copy():
+            if connection is exclude:
+                continue
             try:
                 await connection.send_json(message)
-            except (WebSocketDisconnect, OSError):
-                room["connections"].discard(connection)
+            except WebSocketDisconnect, OSError:
+                active_sockets = connections.get(user_id)
+
+                if active_sockets is not None:
+                    active_sockets.discard(connection)
+
+                    if not active_sockets:
+                        del connections[user_id]
 
 def get_current_position(room):
     if room["is_playing"]:
@@ -27,3 +36,34 @@ def get_current_position(room):
         return room["position"] + elapsed_time
     else:
         return room["position"]
+
+async def disconnect_user(room_id, user_id):
+    room = rooms.get(room_id)
+
+    if room is None:
+        return
+
+    sockets = room["connections"].pop(user_id, set())
+
+    for websocket in sockets:
+        try:
+            await websocket.close(code=1008)
+        except (WebSocketDisconnect, OSError, RuntimeError):
+            pass
+
+async def disconnect_room(room_id):
+    room = rooms.pop(room_id, None)
+
+    if room is None:
+        return
+
+    if room["cleanup_task"] is not None:
+        room["cleanup_task"].cancel()
+
+    for sockets in room["connections"].copy().values():
+        for websocket in sockets.copy():
+            try:
+                await websocket.close(code=1008)
+            except (WebSocketDisconnect, OSError, RuntimeError):
+                pass
+            

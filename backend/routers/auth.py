@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from models import User
@@ -6,7 +6,7 @@ from database import get_db
 from schemas import UserCreate, UserResponse, UserLogin, TokenResponse
 from sqlalchemy.exc import IntegrityError
 from utils import DUMMY_PASSWORD_HASH, hash_password, verify_password, create_access_token
-from auth import get_current_user
+from dependencies import get_current_user
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -42,7 +42,9 @@ async def register(user: UserCreate, db: AsyncSession = Depends(get_db)):
     return new_user
 
 @router.post("/login", response_model=TokenResponse)
-async def login(credentials: UserLogin,db: AsyncSession = Depends(get_db)):
+async def login(credentials: UserLogin, response: Response,
+                db: AsyncSession = Depends(get_db)):
+    
     query = select(User).where(User.email == credentials.email)
     result = await db.execute(query)
     user = result.scalar_one_or_none()
@@ -56,8 +58,25 @@ async def login(credentials: UserLogin,db: AsyncSession = Depends(get_db)):
                             detail="Invalid email or password")
     
     token = create_access_token(user.user_id)
+
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        path="/"
+    )
+
     return TokenResponse(access_token=token, token_type="bearer")
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(response: Response):
+    response.delete_cookie(
+        key="access_token",
+        path="/"
+    )

@@ -1,11 +1,15 @@
 from fastapi import APIRouter, UploadFile, HTTPException, status, Depends
 from pathlib import Path
-import uuid, aiofiles
+import aiofiles, time, uuid
 from fastapi.responses import FileResponse
-from auth import verify_host
-import time
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from room_manager import broadcast
+from dependencies import get_current_user_from_cookie, get_current_user
+from room_manager import rooms, broadcast
+from database import get_db
+from models import Room, RoomMembership, User, Video
+from storage import UPLOAD_DIR
+
 
 router = APIRouter()
 
@@ -13,15 +17,21 @@ router = APIRouter()
 MAX_FILE_SIZE = 100 * 1000 * 1000  # 100 MB
 CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
-UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
-
 #-------------------------------- End of Constants -------------------------------------------------
 
 # This endpoint allows the host to upload a video file to the server.
-@router.post("/rooms/{room_id}/videos", status_code=status.HTTP_201_CREATED)
-async def upload_file(file: UploadFile, room: dict = Depends(verify_host)):
+@router.post("/rooms/{room_id}/videos",
+             status_code=status.HTTP_201_CREATED)
+async def upload_file(room_id: uuid.UUID, file: UploadFile,
+    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
 
+    db_room = await db.get(Room, room_id)  # Ensure the room exists; if not, raise a 404 error
+    if not db_room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found")
+
+    if db_room.created_by != current_user.user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the host can upload videos")
+    
     if not file.filename or not file.filename.lower().endswith(".mp4"):
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -66,29 +76,74 @@ async def upload_file(file: UploadFile, room: dict = Depends(verify_host)):
             detail="Error occurred while uploading file"
         )
 
-    room["video_id"] = str(video_id)
-    room["position"] = 0.0
-    room["is_playing"] = False
-    room["last_updated"] = time.monotonic()
-    
-    await broadcast(room, {"type": "video_selected","video_id": str(video_id)})
+    db_video = Video(
+        video_id=video_id,
+        uploaded_by=current_user.user_id,
+        room_id=room_id,
+        original_filename=file.filename,
+        file_size=file.size
+    )
+    try:
+        db.add(db_video)
+        await db.flush()
 
-    return {"video_id": str(video_id), 
-            "original_filename": file.filename, 
-            "stored_filename": stored_file_name,
-            "content_type": file.content_type,
-            "size": file.size
-            }
+        db_room.current_video_id = video_id
+
+        await db.commit()
+
+    except Exception:
+        await db.rollback()
+        file_path.unlink(missing_ok=True)
+        raise
+
+    room = rooms.get(str(room_id))
+    
+    if room is not None:
+        room["video_id"] = str(video_id)
+        room["position"] = 0.0
+        room["is_playing"] = False
+        room["last_updated"] = time.monotonic()
+
+        await broadcast(room, {
+            "type": "video_selected",
+            "video_id": str(video_id)
+        })
 
 # Streaming endpoint for the uploaded video
 @router.get("/videos/{video_id}/stream")
-async def stream_video(video_id: uuid.UUID):
+async def stream_video(
+    video_id: uuid.UUID,
+    current_user: User = Depends(get_current_user_from_cookie),
+    db: AsyncSession = Depends(get_db)
+):
+    video = await db.get(Video, video_id)
+
+    if video is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Video not found"
+        )
+
+    membership = await db.get(
+        RoomMembership,
+        (video.room_id, current_user.user_id)
+    )
+
+    if membership is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied"
+        )
+
     file_path = UPLOAD_DIR / f"{video_id}.mp4"
 
     if not file_path.is_file():
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Video not found"
+            status_code=404,
+            detail="Video file not found"
         )
 
-    return FileResponse(file_path, media_type="video/mp4")
+    return FileResponse(
+        file_path,
+        media_type="video/mp4"
+    )
